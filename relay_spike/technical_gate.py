@@ -52,11 +52,6 @@ _SAFE_RENDER: dict[str, str] = {
 }
 _ALLOWED_PUNCTUATION = frozenset(" ,.;:!?()-/")
 _WORD = re.compile(r"[a-z]+|[0-9]+")
-_FILTER = frozenset(("filters", "restricts", "selects", "limits"))
-_ROWS = frozenset(("row", "rows", "records"))
-_GROUPS = frozenset(("group", "groups", "grouped", "aggregate", "aggregated", "aggregation", "aggregates"))
-_BEFORE = frozenset(("before", "prior", "earlier", "pre"))
-_AFTER = frozenset(("after", "later", "subsequent", "afterward", "afterwards"))
 
 
 @dataclass(frozen=True)
@@ -137,12 +132,12 @@ _E09_GRAMMARS = tuple(
 )
 
 
-def _review_d02(text: str, words: tuple[str, ...]) -> bool:
+def _review_d02(text: str) -> bool:
     """Only entire reviewed WHERE/HAVING grammar variations can select a card."""
     return any(pattern.fullmatch(text) for pattern in _D02_GRAMMARS)
 
 
-def _review_e09(text: str, words: tuple[str, ...]) -> bool:
+def _review_e09(text: str) -> bool:
     """Only entire reviewed iterative binary-search grammar variations pass."""
     return any(pattern.fullmatch(text) for pattern in _E09_GRAMMARS)
 
@@ -175,7 +170,7 @@ def review_technical_candidate(case_id: str, candidate: str) -> TechnicalVerdict
     allowed = _COMMON | (_D02_WORDS if case_id == "D02" else _E09_WORDS)
     if any(word not in allowed for word in words):
         return withhold("outside_reviewed_vocabulary")
-    valid = _review_d02(text, words) if case_id == "D02" else _review_e09(text, words)
+    valid = _review_d02(text) if case_id == "D02" else _review_e09(text)
     if not valid:
         return withhold("technical_propositions_not_verified")
     return TechnicalVerdict(case_id, True, _SAFE_RENDER[case_id], "reviewed_synthetic_card")

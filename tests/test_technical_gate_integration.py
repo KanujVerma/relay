@@ -12,39 +12,13 @@ from relay_spike.__main__ import main
 from relay_spike.live_qa import run_live_synthetic_case, APPROVED_SMOKE_ANSWERS
 from relay_spike.streaming_qa import ActiveTurns
 from relay_spike.technical_gate import _SAFE_RENDER, load_fixture_rows
-
-
-class Clock:
-    def __init__(self):
-        self.now = 0.0
-
-    def __call__(self):
-        return self.now
-
-
-def event_lines(kind, payload):
-    return [
-        ("event: " + kind + "\n").encode(),
-        ("data: " + json.dumps(payload) + "\n").encode(),
-        b"\n",
-    ]
+from tests.sse_helpers import (
+    Clock, FakeHTTPResponse, event_lines, sequenced_events as events,
+)
 
 
 def fixture(candidate_id):
     return next(x for x in load_fixture_rows() if x["id"] == candidate_id)["candidate"]
-
-
-def events(answer, *, complete=True):
-    result = event_lines("response.output_text.delta", {
-        "type": "response.output_text.delta",
-        "sequence_number": 1, "delta": answer
-    })
-    if complete:
-        result += event_lines("response.completed", {
-            "type": "response.completed", "sequence_number": 2,
-            "response": {"status": "completed"}
-        })
-    return result
 
 
 def fake_source(clock, lines, requests, *, turn_change=None):
@@ -61,20 +35,6 @@ def fake_source(clock, lines, requests, *, turn_change=None):
                 yield line
         yield it()
     return source
-
-
-class FakeHTTPResponse:
-    def __init__(self, lines):
-        self.lines = iter(lines)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return False
-
-    def readline(self):
-        return next(self.lines, b"")
 
 
 class TechnicalCardRuntimeTests(unittest.TestCase):

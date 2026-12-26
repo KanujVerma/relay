@@ -1,9 +1,6 @@
 """Offline regression tests: no browser, OAuth account, network or API key required."""
 from __future__ import annotations
 
-import io
-import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,14 +8,7 @@ from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
 from relay_spike import auth, stream
-
-
-def event_lines(name, payload):
-    return [
-        ("event: " + name + "\n").encode(),
-        ("data: " + json.dumps(payload) + "\n").encode(),
-        b"\n",
-    ]
+from tests.sse_helpers import event_lines
 
 
 class AuthTests(unittest.TestCase):
@@ -134,10 +124,19 @@ class AuthTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "real.json"
             link = Path(td) / "link.json"
+            dangling = Path(td) / "dangling.json"
             source.write_text("{}")
             link.symlink_to(source)
+            dangling.symlink_to(Path(td) / "missing.json")
             with self.assertRaises(auth.AuthError):
                 auth._write_protected(link, {"access_token": "secret"})
+            with self.assertRaisesRegex(auth.AuthError, "symlink"):
+                auth._read_protected(link)
+            with self.assertRaisesRegex(auth.AuthError, "symlink"):
+                auth._read_protected(dangling)
+            with patch.object(auth, "TOKEN_PATH", dangling):
+                with self.assertRaisesRegex(auth.AuthError, "symlink"):
+                    auth.load_auth()
 
 
 class StreamTests(unittest.TestCase):

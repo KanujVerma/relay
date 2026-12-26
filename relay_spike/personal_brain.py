@@ -477,9 +477,7 @@ class BrainStore:
                     (reviewed_actor, reviewed_claim_key, fact_id),
                 )
                 candidate = self._get("candidate_fact", fact_id)
-            elif self.db.execute(
-                "SELECT 1 FROM candidate_evidence WHERE fact_id=?", (fact_id,)
-            ).fetchone() is not None:
+            elif has_resume_evidence:
                 # Resume-derived candidates can never use the legacy confirmation
                 # shortcut; they require an explicit reviewed actor + digest.
                 raise MissingEvidence("Résumé candidate needs a reviewed snapshot.")

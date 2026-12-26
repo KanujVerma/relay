@@ -1,7 +1,6 @@
 """Synthetic-only native Swift EOU wire validation, no actual ASR transport."""
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 import unittest
 
@@ -169,9 +168,7 @@ class NativeEOUWireTests(unittest.TestCase):
                        expected="text_on_control_event")
         self.check_bad(wire(status="unavailable", text=None, confidence=0.99),
                        expected="score_on_control_event")
-        for score in (True, -0.1, 1.1, "0.9", None):
-            if score is None:
-                continue
+        for score in (True, -0.1, 1.1, "0.9"):
             with self.subTest(score=score):
                 self.check_bad(wire(confidence=score), expected="invalid_confidence")
 
@@ -210,15 +207,10 @@ class NativeEOUWireTests(unittest.TestCase):
             finalizedUptimeNanoseconds=200_000_000_000,
             receivedUptimeNanoseconds=201_000_000_000,
             timebase={
-                "hostTicksAtAnchor": 0, "uptimeNsAtAnchor": 0,
+                "hostTicksAtAnchor": 150_000_000, "uptimeNsAtAnchor": 200_000_000_000,
                 "nsNumer": 1000, "nsDenom": 1,
             },
         )
-        # To test duration while keeping calibration fresh, use an anchor
-        # near the finalization and back-project the older start.
-        long["timebase"]["hostTicksAtAnchor"] = 150_000_000
-        long["timebase"]["uptimeNsAtAnchor"] = 200_000_000_000
-        long["finalizedUptimeNanoseconds"] = 200_000_000_000
         self.check_bad(long, expected="utterance_duration_limit")
 
         high_lag = wire(

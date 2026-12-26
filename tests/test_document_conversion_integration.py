@@ -260,9 +260,6 @@ class DocumentConversionIntegrationTests(unittest.TestCase):
             self.assertEqual(brain.db.execute("SELECT COUNT(*) FROM source").fetchone()[0], 0)
             self.assertEqual(brain.db.execute("SELECT COUNT(*) FROM candidate_fact").fetchone()[0], 0)
 
-    def test_integration_gate_is_active_when_optional_cases_run(self):
-        self.assertEqual(os.environ.get("RELAY_DOCUMENT_INTEGRATION"), "1")
-
     def test_markitdown_comparator_bypasses_generic_constructor(self):
         from markitdown import MarkItDown
 

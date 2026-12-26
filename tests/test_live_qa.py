@@ -19,6 +19,7 @@ from relay_spike.live_qa import (
     validate_live_case,
 )
 from relay_spike.streaming_qa import ActiveTurns, SyntheticContext, assess_synthetic_stream
+from tests.sse_helpers import Clock, FakeHTTPResponse, event_lines, sequenced_events
 
 
 DIRECT = (
@@ -30,35 +31,6 @@ CODING = (
     "Binary search halves the sorted search range with each comparison, "
     "using logarithmic time and constant auxiliary space."
 )
-
-
-class Clock:
-    def __init__(self):
-        self.now = 0.0
-
-    def __call__(self):
-        return self.now
-
-
-def event_lines(kind, payload):
-    return [
-        ("event: " + kind + "\n").encode(),
-        ("data: " + json.dumps(payload) + "\n").encode(),
-        b"\n",
-    ]
-
-
-def completed_lines(answer=DIRECT):
-    return (
-        event_lines("response.output_text.delta", {
-            "type": "response.output_text.delta",
-            "sequence_number": 1, "delta": answer,
-        })
-        + event_lines("response.completed", {
-            "type": "response.completed", "sequence_number": 2,
-            "response": {"status": "completed"},
-        })
-    )
 
 
 def timed_lines(clock, rows):
@@ -89,20 +61,6 @@ def response_rows(answer=DIRECT, *, completed=True):
             "sequence_number": 2, "response": {"status": "completed"},
         }))
     return out
-
-
-class FakeHTTPResponse:
-    def __init__(self, lines):
-        self.lines = iter(lines)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, typ, value, traceback):
-        return False
-
-    def readline(self):
-        return next(self.lines, b"")
 
 
 class BridgeUnitTests(unittest.TestCase):
@@ -372,7 +330,7 @@ class BridgeUnitTests(unittest.TestCase):
             raise RuntimeError("Fake classifier failure; do not show to user")
 
         assessed = assess_synthetic_stream(
-            completed_lines(), turns=turns, token=token,
+            sequenced_events(DIRECT), turns=turns, token=token,
             context=SyntheticContext("D02"), clock=clock,
             attribution_classifier=failure,
         )
@@ -382,13 +340,13 @@ class BridgeUnitTests(unittest.TestCase):
 
 class TransportTests(unittest.TestCase):
     def test_real_transport_exposes_original_sse_without_independent_parser(self):
-        response = FakeHTTPResponse(completed_lines())
+        response = FakeHTTPResponse(sequenced_events(DIRECT))
         with patch("relay_spike.stream.urlopen", return_value=response) as send:
             with stream.response_sse_lines(
                 "synthetic-plan-token", "gpt-6-luna", "Where versus having?",
                 instructions="Only synthetic", effort="low",
             ) as lines:
-                self.assertEqual(list(lines), completed_lines())
+                self.assertEqual(list(lines), sequenced_events(DIRECT))
         self.assertEqual(send.call_count, 1)
         req = send.call_args.args[0]
         self.assertEqual(req.get_method(), "POST")
@@ -402,7 +360,7 @@ class TransportTests(unittest.TestCase):
 
     def test_legacy_infer_consumer_still_uses_shared_transport(self):
         with patch("relay_spike.stream.urlopen",
-                   return_value=FakeHTTPResponse(completed_lines())) as opened:
+                   return_value=FakeHTTPResponse(sequenced_events(DIRECT))) as opened:
             emitted = []
             result = stream.stream_answer(
                 "token", "gpt-6-luna", "Why HAVING?", on_delta=emitted.append
@@ -464,7 +422,7 @@ class LiveCLIUnitTests(unittest.TestCase):
         with patch("relay_spike.__main__.active_access_token", return_value="mock-plan"), \
              patch("relay_spike.__main__.request_json", return_value=catalog), \
              patch("relay_spike.stream.urlopen",
-                   return_value=FakeHTTPResponse(completed_lines())) as model_call, \
+                   return_value=FakeHTTPResponse(sequenced_events(DIRECT))) as model_call, \
              redirect_stdout(out):
             exit_code = main(["live-qa", "--execute", "--case", "D02"])
         self.assertEqual(exit_code, 0)

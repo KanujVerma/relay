@@ -69,7 +69,6 @@ public enum ProcessTapPCMBridge {
         )
         let channels = format.channelCount
         let sampleBytes = MemoryLayout<Float>.stride
-        guard channels == 1 || channels == 2 else { return (0, 1) }
 
         let frameCount: Int
         let first: UnsafePointer<Float>

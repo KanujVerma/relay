@@ -4,7 +4,6 @@ No actual user credentials, HTTP requests, browser launch or inference calls.
 """
 from __future__ import annotations
 
-from contextlib import ExitStack
 import io
 import json
 import os

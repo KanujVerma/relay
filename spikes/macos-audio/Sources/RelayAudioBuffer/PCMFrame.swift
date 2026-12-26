@@ -1,5 +1,3 @@
-import Foundation
-
 /// Source-channel labels, NOT biometric speaker identification.
 /// The remote channel may contain several people.
 public enum PCMSource: UInt32, Sendable {

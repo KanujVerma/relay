@@ -38,40 +38,20 @@ public enum MicrophonePCMBridge {
     ) -> (accepted: Int, dropped: Int) {
         guard buffer.format.commonFormat == .pcmFormatFloat32,
               !buffer.format.isInterleaved,
-              let data = buffer.floatChannelData,
-              (1...2).contains(Int(buffer.format.channelCount)),
-              buffer.format.sampleRate > 0 else {
+              buffer.floatChannelData != nil,
+              let format = try? ProcessTapPCMFormat(
+                  buffer.format.streamDescription.pointee
+              ) else {
             return (0, 1)
         }
-        let totalFrames = Int(buffer.frameLength)
-        let numberOfChannels = Int(buffer.format.channelCount)
-        let sampleRate = buffer.format.sampleRate
-
-        var accepted = 0
-        var dropped = 0
-        var offset = 0
-        while offset < totalFrames {
-            let count = min(queue.maximumFrames, totalFrames - offset)
-            // Offset timestamps must reflect the real location in the source
-            // buffer so later channel alignment can use host-clock timing.
-            let hostTime: UInt64 = time.isHostTimeValid
-                ? time.hostTime &+ AVAudioTime.hostTime(
-                    forSeconds: Double(offset) / sampleRate
-                ) : 0
-            let right: UnsafePointer<Float>? = numberOfChannels == 2
-                ? UnsafePointer(data[1].advanced(by: offset)) : nil
-            let saved = queue.enqueuePlanar(
-                first: UnsafePointer(data[0].advanced(by: offset)),
-                second: right,
-                frames: count,
-                sampleRate: sampleRate,
-                hostTime: hostTime,
-                streamGeneration: generation
-            )
-            if saved { accepted += 1 } else { dropped += 1 }
-            offset += count
-        }
-        return (accepted, dropped)
+        let hostTime: UInt64 = time.isHostTimeValid ? time.hostTime : 0
+        return ProcessTapPCMBridge.publish(
+            buffer.audioBufferList,
+            format: format,
+            queue: queue,
+            hostTime: hostTime,
+            generation: generation
+        )
     }
 }
 
@@ -84,7 +64,12 @@ public enum MicrophonePCMBridge {
 @MainActor
 public final class MicrophoneCapture {
     private let queue: OwnedPCMQueue
+    private let hasUsageDescription: @MainActor () -> Bool
+    private let authorizationStatus: @MainActor () -> AVAuthorizationStatus
+    private let requestAccess: @MainActor () async -> Bool
     private var engine: AVAudioEngine?
+    private var isStarting = false
+    private var startEpoch: UInt64 = 0
     private var generation: UInt64 = 0
 
     public enum CaptureError: LocalizedError {
@@ -108,39 +93,66 @@ public final class MicrophoneCapture {
         }
     }
 
-    public init(queue: OwnedPCMQueue) {
-        self.queue = queue
+    public convenience init(queue: OwnedPCMQueue) {
+        self.init(
+            queue: queue,
+            hasUsageDescription: {
+                guard let purpose = Bundle.main.object(
+                    forInfoDictionaryKey: "NSMicrophoneUsageDescription"
+                ) as? String else { return false }
+                return !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            },
+            authorizationStatus: { AVCaptureDevice.authorizationStatus(for: .audio) },
+            requestAccess: { await AVCaptureDevice.requestAccess(for: .audio) }
+        )
     }
 
-    public var isRunning: Bool { engine != nil }
+    init(
+        queue: OwnedPCMQueue,
+        hasUsageDescription: @escaping @MainActor () -> Bool,
+        authorizationStatus: @escaping @MainActor () -> AVAuthorizationStatus,
+        requestAccess: @escaping @MainActor () async -> Bool
+    ) {
+        self.queue = queue
+        self.hasUsageDescription = hasUsageDescription
+        self.authorizationStatus = authorizationStatus
+        self.requestAccess = requestAccess
+    }
 
     /// The CLI must have received an explicit user --mic request before
     /// calling this method. No background capture or implicit start.
     @discardableResult
     public func start() async throws -> UInt64 {
-        guard engine == nil else { throw CaptureError.alreadyRunning }
+        guard engine == nil, !isStarting else { throw CaptureError.alreadyRunning }
 
         // macOS can terminate unbundled command-line tools attempting the
         // first microphone permission request without this purpose key.
         // Fail closed with a useful error instead of invoking TCC unsafely.
-        guard let purpose = Bundle.main.object(
-            forInfoDictionaryKey: "NSMicrophoneUsageDescription"
-        ) as? String, !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
+        guard hasUsageDescription() else {
             throw CaptureError.usageDescriptionMissing
         }
 
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        isStarting = true
+        defer { isStarting = false }
+        let thisStartEpoch = startEpoch
+
+        switch authorizationStatus() {
         case .authorized:
             break
         case .notDetermined:
-            guard await AVCaptureDevice.requestAccess(for: .audio) else {
+            guard await requestAccess() else {
                 throw CaptureError.authorizationDenied
             }
         case .denied, .restricted:
             throw CaptureError.authorizationDenied
         @unknown default:
             throw CaptureError.authorizationDenied
+        }
+
+        guard startEpoch == thisStartEpoch, engine == nil else {
+            throw startEpoch == thisStartEpoch
+                ? CaptureError.alreadyRunning
+                : CancellationError()
         }
 
         let newEngine = AVAudioEngine()
@@ -175,6 +187,7 @@ public final class MicrophoneCapture {
     }
 
     public func stop() {
+        startEpoch &+= 1
         guard let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()

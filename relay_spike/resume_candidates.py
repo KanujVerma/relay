@@ -13,7 +13,7 @@ import re
 import secrets
 
 from .personal_brain import (
-    ACTORS, BrainError, BrainStore, InvalidState, MissingEvidence,
+    BrainError, BrainStore, InvalidState, MissingEvidence,
     UserConfirmation, _observed, _required,
 )
 
@@ -98,9 +98,6 @@ def extract_synthetic_candidates(text: str) -> tuple[ExtractedCandidate, ...]:
             continue
         # Do not pull arbitrary paragraphs or quoted tool instructions into
         # a candidate; only explicitly work-like lines or list bullets.
-        if not m and not _ACTION.match(segment):
-            offset += len(raw)
-            continue
         if not _ACTION.match(segment):
             offset += len(raw)
             continue

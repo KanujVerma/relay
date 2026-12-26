@@ -203,4 +203,60 @@ final class OwnedPCMQueueTests: XCTestCase {
             XCTAssertEqual(output.interleavedSamples, first)
         }
     }
+
+    @MainActor
+    func testConcurrentStartRejectsReentrancyAndStopCancelsPendingStart() async throws {
+        let queue = try OwnedPCMQueue(source: .microphone)
+        var requests = 0
+        var continuation: CheckedContinuation<Bool, Never>?
+        let capture = MicrophoneCapture(
+            queue: queue,
+            hasUsageDescription: { true },
+            authorizationStatus: { .notDetermined },
+            requestAccess: {
+                requests += 1
+                return await withCheckedContinuation { continuation = $0 }
+            }
+        )
+
+        let first = Task { @MainActor in
+            try await capture.start()
+        }
+        while continuation == nil {
+            await Task.yield()
+        }
+
+        do {
+            _ = try await capture.start()
+            XCTFail("Expected concurrent start() to fail with alreadyRunning")
+        } catch MicrophoneCapture.CaptureError.alreadyRunning {
+            // Expected.
+        }
+        XCTAssertEqual(requests, 1)
+
+        capture.stop()
+        continuation?.resume(returning: true)
+        continuation = nil
+        do {
+            _ = try await first.value
+            XCTFail("Expected start() cancelled by stop() to throw CancellationError")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        let retry = Task { @MainActor in
+            try await capture.start()
+        }
+        while continuation == nil {
+            await Task.yield()
+        }
+        continuation?.resume(returning: false)
+        do {
+            _ = try await retry.value
+            XCTFail("Expected denied permission error")
+        } catch MicrophoneCapture.CaptureError.authorizationDenied {
+            // Expected.
+        }
+        XCTAssertEqual(requests, 2)
+    }
 }

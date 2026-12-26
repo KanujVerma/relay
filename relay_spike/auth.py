@@ -129,10 +129,10 @@ def _write_protected(path: Path, value: dict) -> None:
 
 
 def _read_protected(path: Path) -> dict | None:
-    if not path.exists():
-        return None
     if path.is_symlink():
         raise AuthError("Credential file must not be a symlink.")
+    if not path.exists():
+        return None
     if path.stat().st_mode & 0o077:
         raise AuthError("Credential file permissions are too broad. Set mode 0600.")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -455,7 +455,7 @@ def verify_id_token(id_token: str, client_id: str, expected_nonce: str) -> dict:
             options={"require": ["iss", "aud", "sub", "exp", "iat"]},
             leeway=5,
         )
-    except jwt.PyJWTError as exc:
+    except jwt.PyJWTError:
         raise AuthError("OIDC ID token verification failed.") from None
     if not isinstance(claims.get("nonce"), str) or not hmac.compare_digest(
         claims["nonce"], expected_nonce

@@ -11,7 +11,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .auth import AuthError, RESOURCE
+from .auth import RESOURCE
 
 RESPONSES = RESOURCE + "/responses"
 MODELS = RESOURCE + "/models"

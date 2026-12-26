@@ -1,5 +1,4 @@
 import CTPCircularBuffer
-import Foundation
 
 /// Bounded owned PCM packet handoff, backed by Michael Tyson's proven
 /// TPCircularBuffer (zlib-style licensed, pinned in Package.swift).
@@ -48,80 +47,13 @@ public final class OwnedPCMQueue: @unchecked Sendable {
         storage.deallocate()
     }
 
-    /// Copy one or two non-interleaved Float32 source channels into an owned
-    /// interleaved packet. Never stores pointers supplied by Core Audio.
-    ///
-    /// This method is producer-only and must not run concurrently for one queue.
-    /// A rejected packet is dropped without blocking; sequence advances.
-    @discardableResult
-    public func enqueuePlanar(
-        first: UnsafePointer<Float>,
-        second: UnsafePointer<Float>? = nil,
-        frames: Int,
-        sampleRate: Double,
-        hostTime: UInt64,
-        streamGeneration: UInt64
-    ) -> Bool {
-        nextSequence &+= 1
-        let count = second == nil ? 1 : 2
-        guard frames > 0, frames <= maximumFrames,
-              sampleRate.isFinite, sampleRate > 0 else {
-            return false
-        }
-
-        let sampleCount = frames * count // bounded by maximumFrames and 2
-        let occupied = PacketHeader.bytes + sampleCount * MemoryLayout<Float>.stride
-        let aligned = (occupied + 7) & ~7
-        guard aligned <= Int(UInt32.max) else { return false }
-
-        var available: UInt32 = 0
-        guard let head = TPCircularBufferHead(storage, &available),
-              available >= UInt32(aligned) else {
-            return false
-        }
-
-        var packet = PacketHeader(
-            magic: PacketHeader.magicConstant,
-            totalBytes: UInt32(aligned),
-            sequence: nextSequence,
-            hostTime: hostTime,
-            generation: streamGeneration,
-            sampleRate: sampleRate,
-            sourceCode: source.rawValue,
-            channelCount: UInt32(count),
-            frameCount: UInt32(frames),
-            reserved: 0
-        )
-        withUnsafeBytes(of: &packet) { bytes in
-            head.copyMemory(from: bytes.baseAddress!, byteCount: PacketHeader.bytes)
-        }
-
-        let destination = head.advanced(by: PacketHeader.bytes)
-                              .assumingMemoryBound(to: Float.self)
-        if let second {
-            for index in 0..<frames {
-                destination[index * 2] = first[index]
-                destination[index * 2 + 1] = second[index]
-            }
-        } else {
-            destination.update(from: first, count: frames)
-        }
-        // Publish exactly once, after ALL samples are copied.
-        TPCircularBufferProduce(storage, UInt32(aligned))
-        return true
-    }
-
-    /// Core Audio may deliver interleaved Float32 instead of two planar
-    /// channels. Preserve its contiguous bytes without allocating in the IOProc.
-    /// Exactly one producer is permitted on this queue.
-    @discardableResult
-    public func enqueueInterleaved(
-        samples: UnsafePointer<Float>,
+    private func enqueuePacket(
         frames: Int,
         channels: Int,
         sampleRate: Double,
         hostTime: UInt64,
-        streamGeneration: UInt64
+        streamGeneration: UInt64,
+        writeSamples: (UnsafeMutablePointer<Float>) -> Void
     ) -> Bool {
         nextSequence &+= 1
         guard frames > 0, frames <= maximumFrames,
@@ -129,15 +61,17 @@ public final class OwnedPCMQueue: @unchecked Sendable {
               sampleRate.isFinite, sampleRate > 0 else {
             return false
         }
-        let sampleCount = frames * channels
-        let occupied = PacketHeader.bytes + sampleCount * MemoryLayout<Float>.stride
+
+        let occupied = PacketHeader.bytes +
+                       frames * channels * MemoryLayout<Float>.stride
         let aligned = (occupied + 7) & ~7
-        guard aligned <= Int(UInt32.max) else { return false }
+
         var available: UInt32 = 0
         guard let head = TPCircularBufferHead(storage, &available),
               available >= UInt32(aligned) else {
             return false
         }
+
         var packet = PacketHeader(
             magic: PacketHeader.magicConstant,
             totalBytes: UInt32(aligned),
@@ -153,11 +87,68 @@ public final class OwnedPCMQueue: @unchecked Sendable {
         withUnsafeBytes(of: &packet) { bytes in
             head.copyMemory(from: bytes.baseAddress!, byteCount: PacketHeader.bytes)
         }
-        head.advanced(by: PacketHeader.bytes)
-            .assumingMemoryBound(to: Float.self)
-            .update(from: samples, count: sampleCount)
+
+        writeSamples(head.advanced(by: PacketHeader.bytes)
+                         .assumingMemoryBound(to: Float.self))
+        // Publish exactly once, after ALL samples are copied.
         TPCircularBufferProduce(storage, UInt32(aligned))
         return true
+    }
+
+    /// Copy one or two non-interleaved Float32 source channels into an owned
+    /// interleaved packet. Never stores pointers supplied by Core Audio.
+    ///
+    /// This method is producer-only and must not run concurrently for one queue.
+    /// A rejected packet is dropped without blocking; sequence advances.
+    @discardableResult
+    public func enqueuePlanar(
+        first: UnsafePointer<Float>,
+        second: UnsafePointer<Float>? = nil,
+        frames: Int,
+        sampleRate: Double,
+        hostTime: UInt64,
+        streamGeneration: UInt64
+    ) -> Bool {
+        let count = second == nil ? 1 : 2
+        return enqueuePacket(
+            frames: frames,
+            channels: count,
+            sampleRate: sampleRate,
+            hostTime: hostTime,
+            streamGeneration: streamGeneration
+        ) { destination in
+            if let second {
+                for index in 0..<frames {
+                    destination[index * 2] = first[index]
+                    destination[index * 2 + 1] = second[index]
+                }
+            } else {
+                destination.update(from: first, count: frames)
+            }
+        }
+    }
+
+    /// Core Audio may deliver interleaved Float32 instead of two planar
+    /// channels. Preserve its contiguous bytes without allocating in the IOProc.
+    /// Exactly one producer is permitted on this queue.
+    @discardableResult
+    public func enqueueInterleaved(
+        samples: UnsafePointer<Float>,
+        frames: Int,
+        channels: Int,
+        sampleRate: Double,
+        hostTime: UInt64,
+        streamGeneration: UInt64
+    ) -> Bool {
+        enqueuePacket(
+            frames: frames,
+            channels: channels,
+            sampleRate: sampleRate,
+            hostTime: hostTime,
+            streamGeneration: streamGeneration
+        ) { destination in
+            destination.update(from: samples, count: frames * channels)
+        }
     }
 
     /// Consumer-only. The returned array owns its samples and remains valid
@@ -184,8 +175,7 @@ public final class OwnedPCMQueue: @unchecked Sendable {
         let occupied = PacketHeader.bytes +
                        frames * channels * MemoryLayout<Float>.stride
         let aligned = (occupied + 7) & ~7
-        guard aligned <= Int(UInt32.max),
-              header.totalBytes == UInt32(aligned) else {
+        guard header.totalBytes == UInt32(aligned) else {
             TPCircularBufferClear(storage)
             return nil
         }

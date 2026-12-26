@@ -24,11 +24,8 @@ class UnsupportedDoclingDocx(ValueError):
 
 def pdf_page_count(data: bytes) -> int:
     """Count pages and reject every PDF security handler before conversion."""
-    try:
-        import pypdfium2
-        from pypdfium2 import raw
-    except ImportError:
-        raise
+    import pypdfium2
+    from pypdfium2 import raw
     document = None
     try:
         document = pypdfium2.PdfDocument(data)

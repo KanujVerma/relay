@@ -9,14 +9,7 @@ from relay_spike.streaming_qa import (
     ActiveTurns, ModelPolicy, SyntheticContext, assess_synthetic_stream,
     publish_assessment,
 )
-
-
-class Clock:
-    def __init__(self):
-        self.now = 0.0
-
-    def __call__(self):
-        return self.now
+from tests.sse_helpers import Clock
 
 
 def frames(clock, rows):

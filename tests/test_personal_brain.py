@@ -288,13 +288,11 @@ class BrainStoreTests(unittest.TestCase):
         self.brain.revoke_source(sid, confirmation=self.approval())
         self.assertEqual(self.brain.verified_claims(), ())
         self.assertIsNone(self.brain.verified_by_fact_id(approved))
-        self.assertEqual(self.brain.db.execute(
+        row = self.brain.db.execute(
             "SELECT consent_scope,external_ref,checksum FROM source WHERE id=?",
             (sid,)
-        ).fetchone()["consent_scope"], "none")
-        row = self.brain.db.execute(
-            "SELECT external_ref,checksum FROM source WHERE id=?", (sid,)
         ).fetchone()
+        self.assertEqual(row["consent_scope"], "none")
         self.assertIsNone(row["external_ref"])
         self.assertIsNone(row["checksum"])
         for fact in (approved, draft):

@@ -201,11 +201,6 @@ def _scannable_prefix(buffer: str, *, category: str, attribution: str) -> bool:
     return 8 <= words <= 75
 
 
-def _fixture_spec(case_id: str) -> dict:
-    # Only known, reviewed synthetic EVALS fixtures, never a supplied prompt.
-    return load_cases((case_id,))[0]
-
-
 def assess_synthetic_stream(
     byte_lines: Iterable[bytes | str], *,
     turns: ActiveTurns,
@@ -224,7 +219,8 @@ def assess_synthetic_stream(
         raise TypeError("A managed active turn token is required.")
     if not isinstance(context, SyntheticContext):
         raise TypeError("SyntheticContext is required.")
-    spec = _fixture_spec(context.case_id)
+    # Only known, reviewed synthetic EVALS fixtures, never a supplied prompt.
+    spec = load_cases((context.case_id,))[0]
     started = clock() if started_at is None else started_at
     if not turns.is_current(token):
         return StreamAssessment(token, context.case_id, None, False, None,

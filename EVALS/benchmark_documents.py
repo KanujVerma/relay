@@ -109,12 +109,16 @@ def _run_case(case_id: str) -> tuple[dict, int]:
         location_support = False
     else:
         expected_locations = Counter((item["text"], item[locator]) for item in expected)
-        observed_locations = Counter(
-            (item["text"], getattr(segment, locator))
-            for item in expected
-            for segment in last_result.segments
-            if item["text"] in segment.text and getattr(segment, locator) is not None
-        )
+        observed_locations: Counter[tuple[str, object]] = Counter()
+        for text in text_occurrences:
+            if not text:
+                continue
+            for segment in last_result.segments:
+                segment_locator = getattr(segment, locator)
+                if segment_locator is not None:
+                    occurrences = segment.text.count(text)
+                    if occurrences:
+                        observed_locations[(text, segment_locator)] += occurrences
         location_support = all(
             observed_locations[key] >= count
             for key, count in expected_locations.items()
